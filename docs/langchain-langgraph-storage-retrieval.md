@@ -1,50 +1,76 @@
 # LangChain, LangGraph, Storage, and Retrieval Map
 
-This guide describes the current implementation. The planned three-specialist query-agent design
-is in the [NLP agent roadmap](roadmap.md); it is not yet implemented. A LangGraph node is a step
-in a workflow, while a LangChain tool is a typed callable an agent may invoke. Today, the Python
-source has no `@tool`/`BaseTool` definitions.
+This guide describes the current implementation. The three-specialist query-agent design is now
+implemented in the backend and tracked in the [NLP agent roadmap](roadmap.md). Phase 6 (evaluation,
+rollout, and documentation) remains the roadmap work still to complete.
+
+A LangGraph node is a step in a workflow. A LangChain tool is a typed callable that an agent may
+invoke, while application code supplies identity, authorization, and source scope outside
+model-generated arguments.
 
 ## At A Glance
 
 | Concern | Main implementation | Storage / model boundary |
 | --- | --- | --- |
-| LangChain integrations | [`backend/transcript_rag`](../backend/transcript_rag) and [`backend/project_rag`](../backend/project_rag) | `Document`, `Embeddings`, and Chroma vector-store adapter; no manager API tools |
+| LangChain integrations | [`backend/transcript_rag`](../backend/transcript_rag), [`backend/project_rag`](../backend/project_rag), and [`backend/engine/specialists.py`](../backend/engine/specialists.py) | `Document`, `Embeddings`, Chroma adapters, and read-only source tools |
 | Email-agent workflows | [`app/llm`](../services/email-agent/app/llm) | LangGraph `StateGraph`; mostly deterministic API calls |
 | Project RAG (GitHub/Trello) | [`query_service.py`](../backend/project_rag/services/query_service.py) | Postgres records plus Chroma embeddings |
 | Meeting transcript RAG | [`indexer.py`](../backend/transcript_rag/indexer.py) | Chroma via LangChain `Chroma` and local SentenceTransformer embeddings |
-| Backend LangGraph workflows | [`backend/engine`](../backend/engine) | Source routing/report orchestration; Ollama calls use the local client |
+| Backend LangGraph workflows | [`backend/engine`](../backend/engine) | Unified source routing, specialist retrieval, report orchestration |
 
-The backend's generation calls go through [`ollama_client.py`](../backend/llm/ollama_client.py), not a
-LangChain chat model. LangChain is currently used for `Document`, `Embeddings`, and the Chroma
-vector-store adapter. Email workflows call the client through explicit, validated application
-paths. LangGraph supplies workflow state and graph execution.
+The specialists use LangChain agents with `ChatOllama`. Legacy/direct Ollama answer generation also
+exists through [`ollama_client.py`](../backend/llm/ollama_client.py). Email command parsing and
+email workflows use explicit, validated application paths. LangGraph supplies backend parent
+workflow state and graph execution.
 
 ## LangChain Usage
 
-There are currently no model-callable tools. The email-agent keeps its finite command schema,
-validation boundary, and explicit manager-client calls; model output cannot directly select backend
-operations. The planned query specialists may receive narrowly scoped, read-only source tools after
-the application binds the authenticated user and authorized group. CRUD and transcript-submission
-actions remain explicit application workflows.
+LangChain is used in two different roles:
+
+- RAG adapters provide `Document`, `Embeddings`, and persistent Chroma vector stores.
+- [`specialists.py`](../backend/engine/specialists.py) provides three source agents backed by
+  `create_agent` and `ChatOllama`. Each agent has exactly one read-only `@tool`:
+  `retrieve_transcript_evidence` or `retrieve_project_evidence`.
+
+The application retrieves the source evidence before creating the agent, then binds that evidence
+to a tool closure. The tool cannot select a group, source, URL, credential, or CRUD operation.
+`TrustedQueryContext` is supplied by authenticated application code and restricts each specialist
+to its allowed source and group.
+
+The email-agent keeps its finite command schema, deterministic validation, and explicit
+`DiarisationClient` calls. Model output cannot directly select backend operations. CRUD and
+transcript-submission actions remain explicit application workflows.
 
 ## LangGraph Workflows
 
 ### Main backend
 
-[`query_graph.py`](../backend/engine/query_graph.py) is the unified group-query workflow:
+[`query_graph.py`](../backend/engine/query_graph.py) is the unified group-query parent workflow:
 
 ```mermaid
 flowchart LR
-    S[START] --> R[route: explicit sources or Ollama source inference]
-    R --> Q[retrieve: group_service.query_source for each selected source]
-    Q --> C[compose: pass through one answer or synthesize several]
+    S[START] --> R[route: explicit sources or inferred source selection]
+    R --> Q[retrieve: authorized transcript, GitHub, or Trello specialist]
+    Q --> C[compose: deterministic source sections, evidence IDs, facts, and failures]
     C --> E[END]
 ```
 
-The `retrieve` node calls the project/conversation query services directly, not a model-callable
-tool. The per-source API endpoints can also call those services without entering this unified
-graph; see [`queries.py`](../backend/routes/queries.py).
+The `route` node uses requested sources when supplied and otherwise asks Ollama to select from the
+sources available to the group. It also loads the latest matching conversation turn for an optional
+conversation ID.
+
+The `retrieve` node binds a trusted context for each source and invokes one specialist. Specialist
+retrieval uses existing complete-window or filtered-semantic paths, deterministic statistics, and
+stable evidence IDs. Partial failures are retained in the response; a second model pass does not
+rewrite or recalculate quantitative facts.
+
+The `compose` node adds source labels and evidence IDs, preserves partial-source errors, and stores
+the turn for follow-up state when a conversation ID is present. Prior answers are disambiguation
+context only: specialists re-query current evidence.
+
+The source-specific API endpoints call the matching specialist directly unless
+`retrieve_only=true` is used for conversation retrieval. The unified endpoint calls
+`run_unified_query`; see [`queries.py`](../backend/routes/queries.py).
 
 [`report_graph.py`](../backend/engine/report_graph.py) has two nodes: `collect` and `synthesise`.
 `collect` reads meeting summaries/comments from Postgres, uses transcript chunks for meetings
@@ -54,7 +80,7 @@ handlers.
 
 ### Email-agent
 
-These current workflows call the `DiarisationClient` directly:
+These workflows call the `DiarisationClient` directly:
 
 | Graph | Flow | Current entry point / note |
 | --- | --- | --- |
@@ -65,10 +91,17 @@ These current workflows call the `DiarisationClient` directly:
 The graph files are the source of truth for their nodes and transitions; surrounding handlers own
 job persistence and email delivery.
 
+Email data queries use a separate, validated path. [`assess_query.py`](../services/email-agent/app/handlers/assess_query.py)
+authenticates the sender, deterministically matches an authorized group, creates source-specific
+questions, and calls the backend unified endpoint once. The backend parent owns specialist selection
+and evidence composition. Email follow-ups can reuse bounded prior context, but the backend re-queries
+the current sources and persists a new turn.
+
 ## Storage And Retrieval
 
 There are two RAG paths with different data and retrieval rules. Both return evidence to their
-callers; retrieval is invoked by application services rather than model-selected manager tools.
+callers. The specialist tools expose read-only evidence returned by these application services;
+model output cannot change the retrieval scope.
 
 ### Meeting transcripts
 
@@ -143,18 +176,22 @@ flowchart LR
 ## Suggested Reading Order
 
 1. Read [`query_graph.py`](../backend/engine/query_graph.py) to see LangGraph routing versus
-   source retrieval.
-2. Follow the transcript path through [`indexer.py`](../backend/transcript_rag/indexer.py),
+   source retrieval and follow-up state.
+2. Read [`specialists.py`](../backend/engine/specialists.py) to see the read-only LangChain tools,
+   trusted source context, deterministic facts, and stable evidence adapters.
+3. Follow the transcript path through [`indexer.py`](../backend/transcript_rag/indexer.py),
    [`vectorstore.py`](../backend/transcript_rag/vectorstore.py), and
    [`group_service.py`](../backend/project_rag/group_service.py). Try the conversation query's
    `retrieve_only` option to inspect returned chunks before model generation.
-3. Follow project indexing through [`ingest_service.py`](../backend/project_rag/services/ingest_service.py),
+4. Follow project indexing through [`ingest_service.py`](../backend/project_rag/services/ingest_service.py),
    [`chunking/types.py`](../backend/project_rag/chunking/types.py),
    [`vectorstore.py`](../backend/project_rag/vectorstore.py), and
    [`query_service.py`](../backend/project_rag/services/query_service.py).
-4. Compare the explicit direct-client email-agent graphs above with the backend query/report
-   graphs. For the planned query-agent architecture and implementation order, see the
+5. Compare the explicit direct-client email-agent graphs above with the backend query/report
+   graphs. For implementation status and remaining work, see the
    [NLP agent roadmap](roadmap.md).
 
 Useful tests include `backend/tests/test_transcript_windows.py` for transcript retrieval behavior,
-and the backend query/report tests for source selection, evidence retrieval, and synthesis.
+`backend/tests/test_query_agent_specialists.py` for specialist scope and tools,
+`backend/tests/test_queries_api.py` for parent routing and API behavior, and the report tests for
+report synthesis.

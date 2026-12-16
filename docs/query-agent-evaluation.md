@@ -1,8 +1,9 @@
 # Query Agent Contracts And Evaluation
 
-Phase 1 working artifact for the [NLP agent architecture roadmap](roadmap.md). These contracts
-and cases define the target boundary; they do not imply that the specialist agents or tools are
-already wired into the API.
+Working evaluation artifact for the [NLP agent architecture roadmap](roadmap.md). The Pydantic
+contracts and synthetic cases define the implemented specialist and parent boundaries. The
+specialists are now wired into source-specific and unified API routes, with the remaining broad
+evaluation and rollout work tracked in Phase 6.
 
 ## Contract
 
@@ -19,7 +20,7 @@ The initial Pydantic contracts live in
   (`complete`, `sampled`, or `unknown`). The parent must not convert sampled evidence into a
   complete count.
 
-Source-specific tools should accept question/filters and receive trusted context through the
+Source-specific tools accept the prebound evidence and receive trusted context through the
 application's runtime binding. They must not accept credentials, arbitrary group IDs, URLs, or
 write operations from model arguments.
 

@@ -28,8 +28,9 @@ Additionally, the application aims to allow a group to reference a repository wh
 - **Environment Management:** `python-dotenv`
 
 For the current LangGraph and RAG implementation, see the
-[implementation guide](docs/langchain-langgraph-storage-retrieval.md). The planned three-agent
-query architecture is tracked in the [NLP agent roadmap](docs/roadmap.md).
+[implementation guide](docs/langchain-langgraph-storage-retrieval.md). The implemented three-specialist
+query architecture and remaining Phase 6 evaluation/rollout work are tracked in the
+[NLP agent roadmap](docs/roadmap.md).
 
 ---
 
