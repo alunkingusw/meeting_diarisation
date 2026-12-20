@@ -33,7 +33,8 @@ services:
     container_name: group-assessment-agent
     restart: unless-stopped
     env_file:
-      - ./services/email-agent/.env
+      - path: ./services/email-agent/.env
+        required: false
     expose:
       - "8080"
     volumes:
@@ -93,7 +94,7 @@ volumes:
   # Without this, the two invocation styles would silently resolve to two different volumes,
   # and running via the umbrella file would start against an empty database.
   postgres_data:
-    name: meeting_diarisation_postgres_data
+    name: ${POSTGRES_VOLUME_NAME:-meeting_diarisation_postgres_data}
 
 # Shared with GroupAssessmentAgent's own docker-compose.yml file - see
 # the matching comment there for why. Created once with `docker network create project_net`

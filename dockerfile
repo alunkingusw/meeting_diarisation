@@ -3,6 +3,7 @@ FROM ${API_BASE_IMAGE}
 
 ARG HUGGING_FACE_TOKEN
 ENV HUGGING_FACE_TOKEN=${HUGGING_FACE_TOKEN}
+ARG PRELOAD_AUDIO_MODELS=true
 
 #set model locations for cache (we set them offline later)
 ENV XDG_CACHE_HOME=/models
@@ -17,14 +18,12 @@ COPY requirements.txt torch-requirements.txt ./
 RUN pip install --upgrade pip
 RUN pip install -r requirements.txt
 
-#download and install a local version of Whisper
-RUN python3 -c "import whisper; whisper.load_model('base')"
-
-# Pre-download PyAnnote diarization pipeline model
-RUN python3 -c "from pyannote.audio import Pipeline; Pipeline.from_pretrained('pyannote/speaker-diarization')"
-
-# Pre-download embedding model
-RUN python3 -c "from pyannote.audio import Model; Model.from_pretrained('pyannote/embedding', use_auth_token=['HUGGING_FACE_TOKEN'])"
+# Pre-download audio models unless the build is for an integrations-only test.
+RUN if [ "$PRELOAD_AUDIO_MODELS" = "true" ]; then \
+    python3 -c "import whisper; whisper.load_model('base')" && \
+    python3 -c "from pyannote.audio import Pipeline; Pipeline.from_pretrained('pyannote/speaker-diarization')" && \
+    python3 -c "from pyannote.audio import Model; Model.from_pretrained('pyannote/embedding', use_auth_token=['HUGGING_FACE_TOKEN'])"; \
+    fi
 
 #set models to run offline, to ensure data security
 #ENV TRANSFORMERS_OFFLINE=1

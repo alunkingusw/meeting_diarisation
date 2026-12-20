@@ -1,0 +1,33 @@
+services:
+  api:
+    container_name: diarisation-api-local-test
+    build:
+      args:
+        HUGGING_FACE_TOKEN: ""
+        PRELOAD_AUDIO_MODELS: "false"
+    volumes:
+      - ./backend:/backend/backend
+      - ./alembic:/backend/alembic
+      - ./alembic.ini:/backend/alembic.ini:ro
+      - ./.local-test-data/uploads:/backend/uploads
+      - ./.local-test-data/transcript_chroma:/backend/transcript_chroma
+      - ./.local-test-data/cloned_repos:/backend/cloned_repos
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB}
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_HOST: db
+      POSTGRES_PORT: ${POSTGRES_PORT:-5432}
+      SECRET_KEY: ${SECRET_KEY}
+      INITIAL_ADMIN_USERNAME: ${INITIAL_ADMIN_USERNAME:-}
+      INITIAL_ADMIN_PASSWORD: ${INITIAL_ADMIN_PASSWORD:-}
+      INITIAL_ADMIN_EMAIL: ${INITIAL_ADMIN_EMAIL:-}
+
+  db:
+    container_name: postgres-local-test
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+
+volumes:
+  postgres_data:
+    name: meeting_diarisation_local_test_postgres_data

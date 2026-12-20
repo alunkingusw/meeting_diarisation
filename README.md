@@ -129,6 +129,35 @@ Set `internal_api.enabled: true` in the agent configuration and use the same tok
 `EMAIL_API_TOKEN` in the meeting manager `.env`. The agent is reachable from the API container at
 `http://agent:8080/internal/email`; it is not published to the host by default.
 
+### Isolated GitHub/Trello local test
+
+The local-test Compose override gives the test its own PostgreSQL volume and local data
+directories; it does not reuse the normal project's database or Chroma data. It also runs only
+the API and database, so the email agent does not need to be configured. This integrations-only
+image skips downloading audio models; the normal build still preloads them by default.
+
+Copy `.env` to `.env.local-test`, then set test-only values for `POSTGRES_USER`,
+`POSTGRES_PASSWORD`, `POSTGRES_DB`, and a unique `SECRET_KEY`. Leave `POSTGRES_HOST=db` and
+`POSTGRES_PORT=5432`. To create the first administrator, also set
+`INITIAL_ADMIN_USERNAME` and `INITIAL_ADMIN_PASSWORD` (at least 12 characters). The test env
+file is ignored by Git.
+
+Start the API and database:
+
+```bash
+docker compose --env-file .env --env-file .env.local-test \
+  -f docker-compose.yml -f docker-compose.local-test.yml up --build -d api
+```
+
+Open http://localhost:8000/docs, authenticate with the initial administrator, create a group
+with a GitHub repository URL and Trello board ID, then call `POST /groups/{group_id}/ingest`.
+Check `GET /groups/{group_id}/stats` and the ingest result to confirm which activity records
+were read. Set `GITHUB_TOKEN` for private repositories; Trello requires both `TRELLO_API_KEY`
+and `TRELLO_TOKEN`. Never paste tokens into chat or commit either env file.
+
+Stop the test stack with the same Compose files and `down` (omit `-v` to retain the test
+database). The test database volume is named `meeting_diarisation_local_test_postgres_data`.
+
 ## API Usage
 Once the server is running, access:
 

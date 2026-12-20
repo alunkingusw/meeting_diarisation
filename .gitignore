@@ -10,6 +10,8 @@ transcript_chroma/
 
 # Repos cloned for GitHub ingestion - rebuildable.
 cloned_repos/
+.local-test-data/
+.env.local-test
 
 # Email-agent runtime state and local non-secret configuration.
 services/email-agent/data/
